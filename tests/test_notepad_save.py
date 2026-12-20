@@ -26,7 +26,9 @@ def press(n, t):
     return parse_line(f"press #{n}", elements=t)
 
 
-def test_use_the_actual_filename_editor_and_confirm_value_before_clicking(tmp_path):
+@pytest.mark.parametrize("conflict_step", ["fill", "save"])
+@pytest.mark.parametrize("requested_first", [True, False], ids=["requested-first", "old-first"])
+def test_use_the_actual_filename_editor_and_confirm_value_before_clicking(tmp_path, conflict_step, requested_first):
     check = FileSaveCheck(tmp_path / "test note.txt", "Olá mundo")
     save = NotepadSave(check)
     file_menu = control("menuitem", "Arquivo", 52)
@@ -52,16 +54,31 @@ def test_use_the_actual_filename_editor_and_confirm_value_before_clicking(tmp_pa
     row = control("field", "Nome", 10, value="other file", id="System.ItemNameDisplay", dialog=dialog)
     name = control("field", "Nome:", 30, y=70, value="nome sugerido", id="1001", dialog=dialog)
     button = control("button", "Salvar", 65, y=110, id="1", dialog=dialog)
-    picker = table(3, row, name, dict(name), button, dict(button))
+    updated = dict(name, value=str(check.path))
+    left, right = (updated, name) if requested_first else (name, updated)
+    if conflict_step == "fill":
+        conflict = table(3, row, left, right, button, dict(button))
+        hint = save.prompt(conflict)
+        assert save.bind(press(2, conflict), conflict) is None
+        assert "wait 200" in hint
+
+    picker = table(4, row, name, dict(name), button, dict(button))
     assert "press #2" in save.prompt(picker)
     assert save.bind(press(1, picker), picker) is None
     fill = save.bind(press(2, picker), picker)
     assert fill.args["replace"] and fill.args["text"] == str(check.path)
     save.acknowledge(fill)
+
+    picker = table(5, row, name, dict(name), button, dict(button))
     assert "not confirmed" in save.prompt(picker)
     assert save.bind(press(4, picker), picker) is None
-    updated = dict(name, value=str(check.path))
-    picker = table(4, row, updated, dict(updated), button, dict(button))
+    if conflict_step == "save":
+        conflict = table(6, row, left, right, button, dict(button))
+        hint = save.prompt(conflict)
+        assert save.bind(press(4, conflict), conflict) is None
+        assert "not confirmed" in hint
+
+    picker = table(7, row, updated, dict(updated), button, dict(button))
     assert "press #4" in save.prompt(picker)
     click = save.bind(press(4, picker), picker)
     assert click.verb == "click"
