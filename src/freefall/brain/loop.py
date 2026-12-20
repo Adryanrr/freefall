@@ -1744,7 +1744,10 @@ class Brain:
         request_t = self.clock.now()
         if self.notepad_save is not None:
             current = table if table is not None and table.frame_seq >= frame.seq else None
-            self.feedback.append(self.notepad_save.prompt(current))
+            hint = self.notepad_save.prompt(current)
+            if self.notepad_save.start_error is not None:
+                return 0, False
+            self.feedback.append(hint)
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))
         # feedback clock: this request includes the frames that showed earlier effects
         for t in self.timings:
@@ -2528,6 +2531,9 @@ class Brain:
                 result.status, result.summary = "stopped", self.killswitch.reason or "stopped"
                 break
             if self.file_save:
+                if self.notepad_save is not None and self.notepad_save.start_error is not None:
+                    result.status, result.error = "unverified", self.notepad_save.start_error
+                    break
                 failure = self.file_save.failure()
                 finished = (
                     self._done_summary is not None

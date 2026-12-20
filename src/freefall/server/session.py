@@ -1257,7 +1257,11 @@ class Session:
                             result = await b.run(routine.request)
                 finally:
                     self.planning = None
-            if b.file_save is not None and (failure := b.file_save.failure()) is not None:
+            if (
+                b.file_save is not None
+                and (result.status != "unverified" or not result.error)
+                and (failure := b.file_save.failure()) is not None
+            ):
                 result.status, result.summary, result.error = "unverified", "", failure
             if b.cfg.guide:
                 shown = "; ".join(b.confirmed)

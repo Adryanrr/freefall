@@ -1,9 +1,17 @@
 """A verified Notepad save uses the newly observed control at each step."""
 
+import asyncio
+
+import pytest
+
 from freefall.brain.file_save import FileSaveCheck
 from freefall.brain.notepad_save import NotepadSave
 from freefall.commands import parse_line
 from freefall.elements import ElementTable
+from freefall.providers.fake import FakeProvider
+
+from brain_host import as_brain_host
+from test_server import client, send, until
 
 
 def control(role, title, x, y=5, **other):
@@ -66,3 +74,48 @@ def test_does_not_replace_an_existing_document(tmp_path):
     existing = table(1, control("tab", "Existing notes.txt", 5), control("document", "Text editor", 15, y=52))
     assert "blank" in save.prompt(existing)
     assert save.bind(press(2, existing), existing) is None
+
+
+@pytest.mark.parametrize("partial_dialog", [False, True], ids=["open-dialog", "only-disabled-save-visible"])
+def test_initial_save_as_dialog_stops_before_any_command(monkeypatch, tmp_path, partial_dialog):
+    as_brain_host(monkeypatch, "windows")
+    planner = FakeProvider(script=["press #1\npress #2\n"])
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr("freefall.server.session.get_provider", lambda *_: planner)
+    destination = tmp_path / "note.txt"
+    request = "Save the exact requested text in a new note."
+    check = FileSaveCheck(destination, "new text")
+
+    async def run():
+        async with client(
+            "background", platform="windows", target_app="Notepad", capabilities=["ax.elements", "ax.replace"]
+        ) as (ws, session):
+            session.cfg.provider = "openrouter:test/planner"
+            session.file_save = (request, check)
+            if partial_dialog:
+                controls = [control("button", "Save", 20, id="1", enabled=False, dialog="Save As File name:")]
+            else:
+                dialog = "Salvar como Nome: Tipo: Codificação:"
+                controls = [
+                    control("field", "Nome:", 20, value=str(destination), id="1001", dialog=dialog),
+                    control("button", "Salvar", 20, y=50, id="1", dialog=dialog),
+                ]
+            await send(
+                ws,
+                "ax.elements",
+                table="initial",
+                frame_seq=17,
+                frame=[128, 96],
+                elements=[dict(el, n=n) for n, el in enumerate(controls, 1)],
+            )
+            await send(ws, "input.text.append", text=request)
+            # until() fails if a computer.commands event arrives first.
+            error = await until(ws, "error", code="unverified")
+            stopped = await until(ws, "task.updated", state="stopped")
+            assert "Close the open Save As dialog" in error["message"]
+            assert stopped["notes"] == [error["message"]]
+            assert not planner.calls
+            assert session.serial == 0
+            assert not destination.exists()
+
+    asyncio.run(run())

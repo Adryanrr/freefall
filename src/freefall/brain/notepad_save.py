@@ -15,10 +15,12 @@ class _Step:
     dialog_id: str | None = None
 
 
+_SAVE_AS_NAMES = ("salvar como", "save as")
+
 _STEPS = (
     _Step("document", ("editor de texto", "text editor"), "text editor"),
     _Step("menuitem", ("arquivo", "file"), "File menu"),
-    _Step("menuitem", ("salvar como", "save as"), "Save As menu item"),
+    _Step("menuitem", _SAVE_AS_NAMES, "Save As menu item"),
     _Step("field", ("nome", "file name"), "file name field", "1001"),
     _Step("button", ("salvar", "save"), "Save button", "1"),
 )
@@ -28,15 +30,16 @@ def _name(element: dict) -> str:
     return element.get("title", "").replace("&", "").strip().rstrip(":… .").casefold()
 
 
+def _in_save_as(element: dict) -> bool:
+    return element.get("dialog", "").strip().casefold().startswith(_SAVE_AS_NAMES)
+
+
 def _number(table: ElementTable, step: _Step) -> int | None:
     # The same native dialog is sometimes reachable from both UIA roots.
     # Duplicated entries at the same position describe the same control.
     hits = {}
     for number, element in table.elements.items():
-        if step.dialog_id is not None and (
-            element.get("id") != step.dialog_id
-            or not element.get("dialog", "").casefold().startswith(("salvar como", "save as"))
-        ):
+        if step.dialog_id is not None and (element.get("id") != step.dialog_id or not _in_save_as(element)):
             continue
         if element["role"] == step.role and _name(element) in step.names and element.get("enabled") is not False:
             rect = tuple(element[k] for k in ("x", "y", "w", "h"))
@@ -57,6 +60,7 @@ class NotepadSave:
         self.check = check
         self.step = 0
         self.number: int | None = None
+        self.start_error: str | None = None
 
     @property
     def finished(self) -> bool:
@@ -64,13 +68,17 @@ class NotepadSave:
 
     def prompt(self, table: ElementTable | None) -> str:
         self.number = None
+        if self.start_error is not None:
+            return self.start_error
         if table and not self.finished:
             if self.step == 0:
-                if _number(table, _STEPS[3]) is not None and _number(table, _STEPS[4]) is not None:
-                    self.step = 3  # the user already opened Save As
-                elif not _blank_tab(table):
+                if any(_in_save_as(el) for el in table.elements.values()):
+                    # The run has not established what is in the editor yet.
+                    self.start_error = "Close the open Save As dialog and start again with a blank Notepad tab."
+                    return self.start_error
+                if not _blank_tab(table):
                     return "Open a blank Notepad tab first. No app command is allowed on this screen."
-                elif not self.check.text:
+                if not self.check.text:
                     self.step = 1
             self.number = _number(table, _STEPS[self.step])
             if self.step == 4:
